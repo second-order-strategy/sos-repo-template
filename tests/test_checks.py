@@ -1,5 +1,7 @@
 """Exercise the manifest and commit checks at their CI entry points."""
 
+import json
+import os
 import subprocess
 
 import pytest
@@ -103,4 +105,88 @@ def test_commit_gate_skips_merge_commits_from_updating_a_branch(tmp_path, monkey
     git("merge", "-q", "--no-ff", "-m", "Merge branch 'main' into work", "main")
     assert check_range(base, "HEAD", "SOS") == 0
     git("commit", "--allow-empty", "-qm", "No issue named")
+    assert check_range(base, "HEAD", "SOS") == 1
+
+
+def test_commit_gate_verifies_dependabot_commits_and_blocks_spoofing(tmp_path, monkeypatch):
+    """Dependabot commits pass only when GitHub verifies web-flow signed them on a Dependabot PR."""
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.chdir(repo_dir)
+
+    def git(*args, **extra_env):
+        """Run Git in the disposable repo with optional identity overrides."""
+        return subprocess.run(  # noqa: S603
+            ["git", "-c", "commit.gpgsign=false", *args],  # noqa: S607
+            check=True,
+            capture_output=True,
+            text=True,
+            env={**os.environ, **extra_env},
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "Contributor")
+    git("config", "user.email", "contributor@example.org")
+    git("commit", "--allow-empty", "-qm", "Initial")
+    base = git("rev-parse", "HEAD")
+
+    # Spoofed Dependabot author with wrong committer is rejected before any API check.
+    git(
+        "commit",
+        "--allow-empty",
+        "--author",
+        "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+        "-qm",
+        "deps: spoofed bump",
+    )
+    assert check_range(base, "HEAD", "SOS") == 1
+
+    # Reset and create a commit with exact Dependabot + GitHub web-flow headers.
+    git("reset", "--hard", "-q", base)
+    git(
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "deps: bump pyyaml from 6.0.3 to 6.0.4",
+        GIT_AUTHOR_NAME="dependabot[bot]",
+        GIT_AUTHOR_EMAIL="49699333+dependabot[bot]@users.noreply.github.com",
+        GIT_COMMITTER_NAME="GitHub",
+        GIT_COMMITTER_EMAIL="noreply@github.com",
+    )
+    dep_sha = git("rev-parse", "HEAD")
+
+    # Without GitHub env / verification, even matching Git headers fail closed.
+    assert check_range(base, "HEAD", "SOS") == 1
+
+    gh = bin_dir / "gh"
+    payload = {
+        "author": {"login": "dependabot[bot]"},
+        "committer": {"login": "web-flow"},
+        "commit": {"verification": {"verified": True}},
+    }
+    gh.write_text(
+        "#!/bin/sh\n"
+        f'if [ "$2" = "repos/org/repo/commits/{dep_sha}" ]; then\n'
+        f"  printf '%s\\n' '{json.dumps(payload)}'\n"
+        "  exit 0\n"
+        "fi\n"
+        "exit 1\n"
+    )
+    gh.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "org/repo")
+    monkeypatch.setenv("GH_TOKEN", "token")
+
+    # Non-Dependabot PR author still cannot replay a verified Dependabot commit.
+    monkeypatch.setenv("PR_AUTHOR", "contributor")
+    assert check_range(base, "HEAD", "SOS") == 1
+
+    # Genuine Dependabot PR with GitHub-verified web-flow signature passes.
+    monkeypatch.setenv("PR_AUTHOR", "dependabot[bot]")
+    assert check_range(base, "HEAD", "SOS") == 0
+
+    # An unverified extra commit pushed onto the Dependabot branch still fails.
+    git("commit", "--allow-empty", "-qm", "Sneaky extra commit without issue")
     assert check_range(base, "HEAD", "SOS") == 1

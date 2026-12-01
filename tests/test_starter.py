@@ -84,3 +84,10 @@ def test_sandbox_accepts_quoted_iso_date():
 def test_agent_line_in_message_body_is_not_a_trailer(author):
     assert check_commit(author, "SOS-12\n\nAgent: builder\n\nAdditional context", "SOS")
     assert check_commit(author, "SOS-12\n\nAgent: builder", "SOS") == []
+
+
+def test_dependabot_commit_requires_github_verification():
+    msg = "deps: bump pyyaml from 6.0.3 to 6.0.4"
+    assert check_commit("dependabot[bot]", msg, "SOS")
+    assert check_commit("dependabot[bot]", msg, "SOS", dependabot_verified=True) == []
+    assert check_commit("unverified:dependabot[bot]", msg, "SOS", dependabot_verified=True)
