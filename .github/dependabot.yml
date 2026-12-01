@@ -11,6 +11,10 @@ updates:
       default-days: 7
     commit-message:
       prefix: "deps"
+    groups:
+      pip:
+        patterns:
+          - "*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -19,3 +23,7 @@ updates:
       default-days: 7
     commit-message:
       prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
