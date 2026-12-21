@@ -1,8 +1,8 @@
 # Exact pins (CS-08.1). Dependabot opens update pull requests (CS-08.2).
 pytest==9.2.0
 pytest-cov==7.1.0
-coverage==7.17.5
-ruff==0.17.6
+coverage==7.18.0
+ruff==0.17.7
 pyyaml==6.0.4
 
 # Transitive pins from the Python 3.12+ test environment (CS-08.1).
